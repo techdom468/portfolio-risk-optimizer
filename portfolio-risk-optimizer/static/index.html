@@ -1,0 +1,70 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frontier · Portfolio risk optimizer</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Newsreader:opsz,wght@6..72,500;6..72,700&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#EAF0F2;--ink:#0D2330;--teal:#0B7A75;--amber:#D98E04;--red:#B42318;--grid:#C5D3D9;--mute:#4F6672}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif}
+.app{display:grid;grid-template-columns:280px 1fr;min-height:100vh}
+aside{padding:28px 22px;border-right:1px solid var(--grid);background:#F6F9FA}
+h1{font:700 30px/1.1 Newsreader,Georgia,serif;margin:0 0 6px}aside p{color:var(--mute);font-size:14px;margin:0 0 22px}
+label{display:block;font-weight:600;font-size:14px;margin:14px 0 4px}
+input{width:100%;padding:9px 10px;border:1px solid #9FB3BC;border-radius:6px;font:inherit;background:#fff;color:var(--ink)}
+button{font:inherit;cursor:pointer;border-radius:6px}.go{margin-top:20px;width:100%;padding:11px;border:0;background:var(--teal);color:#fff;font-weight:600}
+.go:disabled{opacity:.6}button:focus-visible,input:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+#status{font-size:13px;color:var(--mute);margin-top:10px;min-height:20px}
+main{padding:28px clamp(16px,3vw,40px);max-width:980px}
+.seg{display:inline-flex;border:1px solid var(--ink);border-radius:6px;overflow:hidden;margin-bottom:14px}
+.seg button{border:0;background:transparent;padding:8px 16px;color:var(--ink)}.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+svg{width:100%;height:auto;display:block}svg text{font:12px Figtree,sans-serif;fill:var(--mute)}.g{stroke:var(--grid);stroke-width:1}
+.kpis{display:flex;flex-wrap:wrap;gap:8px 36px;margin:18px 0 26px}.kpis div{min-width:110px}
+.kpis b{display:block;font:700 30px/1.1 Newsreader,Georgia,serif}.kpis span{font-size:13px;color:var(--mute)}
+h2{font:700 20px Newsreader,Georgia,serif;margin:26px 0 8px}
+.w{display:grid;grid-template-columns:130px 1fr 52px;gap:10px;align-items:center;font-size:14px;margin:5px 0}
+.bar{height:12px;background:var(--grid);border-radius:3px}.bar i{display:block;height:100%;background:var(--teal);border-radius:3px}
+.ai{margin-top:26px;padding:16px;border:1px solid var(--grid);background:#fff;border-radius:8px}.ai button{border:1px solid var(--ink);background:transparent;padding:8px 14px}
+.ai p{margin:12px 0 0;max-width:70ch}.note{font-size:13px;color:var(--mute);margin-top:22px}
+@media(max-width:800px){.app{grid-template-columns:1fr}aside{border:0;border-bottom:1px solid var(--grid)}}
+@media(prefers-reduced-motion:no-preference){.kpis b{transition:opacity .2s}}
+</style></head><body><div class="app">
+<aside><h1>Frontier</h1><p>Find the mix of stocks that earns the most for each unit of risk, then stress-test it for a year.</p>
+<label for="tk">Tickers (2 to 8, comma separated)</label><input id="tk" value="RELIANCE.NS,TCS.NS,HDFCBANK.NS,INFY.NS,GOLDBEES.NS">
+<label for="cap">Capital (₹)</label><input id="cap" type="number" value="1000000" min="10000" step="10000">
+<label for="rf">Risk-free rate (%)</label><input id="rf" type="number" value="6" min="0" max="15" step="0.25">
+<button class="go" id="go">Optimise portfolio</button><div id="status" role="status"></div></aside>
+<main><div class="seg" role="group" aria-label="Portfolio"><button aria-pressed="true" data-k="max_sharpe">Best return per risk</button><button aria-pressed="false" data-k="min_vol">Lowest volatility</button></div>
+<svg id="fr" viewBox="0 0 640 340" role="img" aria-label="Efficient frontier: volatility against expected return"></svg>
+<div class="kpis" id="kp"></div>
+<h2>Where the money goes</h2><div id="wt"></div>
+<h2>One year ahead: 5th, 50th and 95th percentile of portfolio value</h2><svg id="fan" viewBox="0 0 640 220" role="img" aria-label="Simulated portfolio value range"></svg>
+<div class="ai"><button id="ask">Explain this result with AI</button><p id="aiout"></p></div>
+<p class="note">Educational tool, not investment advice. VaR is the loss you should not exceed in 95 of 100 simulated years.</p></main></div>
+<script>
+const $=s=>document.querySelector(s),inr=n=>"₹"+Math.round(n).toLocaleString("en-IN"),pc=(v,d=1)=>(v*100).toFixed(d)+"%";
+const sc=(a,b,c,d)=>v=>c+(v-a)/((b-a)||1)*(d-c),ax=(a,b,n=4)=>Array.from({length:n+1},(_,i)=>a+(b-a)*i/n);
+let D,cur="max_sharpe";
+async function run(){const b=$("#go");b.disabled=true;$("#status").textContent="Simulating 20,000 portfolios…";
+ try{const q=new URLSearchParams({tickers:$("#tk").value,rf:$("#rf").value/100,capital:$("#cap").value});
+  const r=await fetch("/api/optimize?"+q);if(!r.ok)throw new Error((await r.json()).detail||r.statusText);
+  D=await r.json();draw();$("#status").textContent="Data: "+D.source;}catch(e){$("#status").textContent=e.message}b.disabled=false}
+function draw(){const P=D.portfolios[cur],F=D.frontier,W=640,H=340,m={l:46,r:14,t:12,b:34};
+ const x0=Math.min(...F.vol)*.95,x1=Math.max(...F.vol)*1.03,y0=Math.min(...F.ret)-.01,y1=Math.max(...F.ret)+.01;
+ const xs=sc(x0,x1,m.l,W-m.r),ys=sc(y0,y1,H-m.b,m.t),a=Math.min(...F.sharpe),z=Math.max(...F.sharpe);
+ let s=ax(x0,x1).map(v=>`<line class="g" x1="${xs(v)}" x2="${xs(v)}" y1="${m.t}" y2="${H-m.b}"/><text x="${xs(v)}" y="${H-12}" text-anchor="middle">${pc(v,0)}</text>`).join("")
+  +ax(y0,y1).map(v=>`<line class="g" y1="${ys(v)}" y2="${ys(v)}" x1="${m.l}" x2="${W-m.r}"/><text x="${m.l-6}" y="${ys(v)+4}" text-anchor="end">${pc(v,0)}</text>`).join("");
+ s+=F.vol.map((v,i)=>`<circle cx="${xs(v)}" cy="${ys(F.ret[i])}" r="2.6" fill="#0B7A75" opacity="${.12+.75*(F.sharpe[i]-a)/((z-a)||1)}"/>`).join("");
+ s+=`<circle cx="${xs(P.vol)}" cy="${ys(P.ret)}" r="8" fill="none" stroke="#D98E04" stroke-width="3"/><text x="${W/2}" y="${H-1}" text-anchor="middle">Volatility (risk) →  ·  vertical axis: expected return per year</text>`;
+ $("#fr").innerHTML=s;
+ $("#kp").innerHTML=[["Expected return",pc(P.ret)],["Volatility",pc(P.vol)],["Sharpe ratio",P.sharpe.toFixed(2)],["1-year VaR (95%)",inr(P.var)],["Average loss beyond VaR",inr(P.cvar)]].map(([l,v])=>`<div><b>${v}</b><span>${l}</span></div>`).join("");
+ $("#wt").innerHTML=Object.entries(P.weights).sort((p,q)=>q[1]-p[1]).map(([k,v])=>`<div class="w"><span>${k}</span><div class="bar"><i style="width:${v*100}%"></i></div><span>${pc(v,0)}</span></div>`).join("");
+ const [lo,md,hi]=P.fan,n=lo.length,fx=sc(0,n-1,m.l,W-m.r),fy=sc(Math.min(...lo)*.98,Math.max(...hi)*1.02,200,10);
+ const pts=(arr)=>arr.map((v,i)=>`${fx(i)},${fy(v)}`);
+ $("#fan").innerHTML=`<polygon points="${pts(hi).concat(pts(lo).reverse()).join(" ")}" fill="#0B7A75" opacity=".18"/><polyline points="${pts(md).join(" ")}" fill="none" stroke="#0B7A75" stroke-width="2.5"/>
+ <text x="${m.l}" y="${fy(D.capital)-4}">start ${inr(D.capital)}</text><line class="g" x1="${m.l}" x2="${W-m.r}" y1="${fy(D.capital)}" y2="${fy(D.capital)}" stroke-dasharray="4"/>
+ <text x="${W-m.r}" y="${fy(md[n-1])-6}" text-anchor="end">median ${inr(md[n-1])}</text>`}
+document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{cur=b.dataset.k;document.querySelectorAll(".seg button").forEach(x=>x.setAttribute("aria-pressed",x===b));D&&draw()});
+$("#go").onclick=run;
+$("#ask").onclick=async()=>{if(!D)return;const P=D.portfolios[cur];$("#aiout").textContent="Thinking…";
+ const summary=`Portfolio of ${D.tickers.join(", ")}; weights ${JSON.stringify(P.weights)}; expected return ${pc(P.ret)}, volatility ${pc(P.vol)}, Sharpe ${P.sharpe.toFixed(2)}; 1-year 95% VaR ${inr(P.var)} on ${inr(D.capital)}.`;
+ const r=await fetch("/api/insight",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({summary})});$("#aiout").textContent=(await r.json()).text};
+run();
+</script></body></html>
